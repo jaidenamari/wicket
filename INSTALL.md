@@ -13,6 +13,7 @@ Wicket reads two files from your **default branch** (`base_sha` via `git cat-fil
 | **`.wicket/policy.toml`** *(required)* | Declares your CI check workflow/job prefix, build/manifest control-plane files, `Low` presentation allowlists, `High` paths & regex line triggers, repository conventions, and `[reviewers]` fallback/team mappings. |
 | **`.github/CODEOWNERS`** *(or `CODEOWNERS` / `docs/CODEOWNERS`)* | Standard GitHub code ownership rules (`last-matching-pattern-wins` per path). Used to determine required `High` domain owners (and `Medium` reviewers for paths without a separate `[reviewers.domains]` peer pool). |
 | **`.github/workflows/wicket-checks.yml`** | Runs your app's own build/typecheck/test suite on `pull_request` with `contents: read` and zero secrets, attesting `(<merge_sha>:<base_sha>:<head_sha>)`. |
+| **`.github/workflows/wicket-review.yml`** | Zero-permission `pull_request_review` notifier so approving (or dismissing a review) refreshes `wicket/clearance` automatically without a manual re-run. |
 | **`.github/workflows/wicket.yml`** | Runs Wicket (`policy` -> optional `judge` -> `publish` -> `attest`) from your default branch. |
 
 ---
@@ -46,10 +47,11 @@ Wicket reads `.github/CODEOWNERS` (or `CODEOWNERS` / `docs/CODEOWNERS`) from `ba
 
 ---
 
-## Step 3 — Add the Two GitHub Actions Workflows
+## Step 3 — Add the GitHub Actions Workflows
 
 1. Copy [`examples/workflows/wicket-checks.yml`](examples/workflows/wicket-checks.yml) to `.github/workflows/wicket-checks.yml` and set the final `run:` step to your repository's verification command (for example `pnpm install --frozen-lockfile && pnpm typecheck && pnpm test` or `cargo test --locked`).
-2. Copy [`examples/workflows/wicket.yml`](examples/workflows/wicket.yml) to `.github/workflows/wicket.yml` and replace `<PINNED_40_CHAR_WICKET_COMMIT_SHA>` (three places: the policy, judge and publish jobs) with the full 40-character commit SHA of the Wicket release you are pinning (no GitHub Marketplace listing is required—GitHub Actions resolves `uses: jaidenamari/wicket@<SHA>` directly from the public repository). To look up a release's SHA:
+2. Copy [`examples/workflows/wicket-review.yml`](examples/workflows/wicket-review.yml) to `.github/workflows/wicket-review.yml` so PR approvals refresh `wicket/clearance` automatically.
+3. Copy [`examples/workflows/wicket.yml`](examples/workflows/wicket.yml) to `.github/workflows/wicket.yml` and replace `<PINNED_40_CHAR_WICKET_COMMIT_SHA>` (three places: the policy, judge and publish jobs) with the full 40-character commit SHA of the Wicket release you are pinning (no GitHub Marketplace listing is required—GitHub Actions resolves `uses: jaidenamari/wicket@<SHA>` directly from the public repository). To look up a release's SHA:
    ```bash
    gh api repos/jaidenamari/wicket/commits/v0.1.0 --jq .sha
    ```

@@ -140,6 +140,7 @@ pub fn build_judge_system_prompt(input: &JudgeInput) -> String {
         "2. Test Fit & Anti-Bloat: Apply the repository's declared test obligations below. Set `testBloat: true` (and `testTier` >= 'medium') when mocks mirror implementation without behavioral assertions or `testToCodeRatio` exceeds the touched shape's `maxTestToCodeRatio`. Where property testing stops on stateful workflows, list 1-3 concrete behavioral scenarios a human or integration test must verify in `humanChecks`:",
         &obligations_block,
         "3. Blast & Reversibility: Grade `blastTier` ('low' | 'medium' | 'high') by realistic failure impact and reversibility (silent mischarge, persistent data corruption, auth/tenant leak, or deploy ordering trap = 'high'; shared runtime disruption with clean revert = 'medium'; isolated reversible presentation/docs = 'low').",
+        "4. Concision: When `convTier`, `testTier`, and `blastTier` are all 'low' and `testBloat` is false, return empty arrays `[]` for both `reasons` and `humanChecks`. Only populate `reasons` (1-2 short plain-English findings, <=160 chars each) when raising risk above 'low'.",
         "Required JSON schema (keep each string in `humanChecks` [<=5 items] and `reasons` [<=8 items] concise, <=220 chars): {\"provider\":string,\"model\":string,\"convTier\":\"low\"|\"medium\"|\"high\",\"citedConventionIds\":string[],\"testTier\":\"low\"|\"medium\"|\"high\",\"testBloat\":boolean,\"humanChecks\":string[],\"blastTier\":\"low\"|\"medium\"|\"high\",\"reasons\":string[]}",
     ]
     .join("\n")

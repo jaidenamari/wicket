@@ -627,11 +627,19 @@ pub fn publish_github_clearance_check(
     let summary_with_marker =
         format!("{md}\n\n{RECEIPT_MARKER_PREFIX}{raw_json}{RECEIPT_MARKER_SUFFIX}");
 
+    let gh_conclusion = if receipt.clearance_conclusion == "success" {
+        "success"
+    } else if receipt.checks_accepted {
+        "action_required"
+    } else {
+        "failure"
+    };
+
     let mut payload = json!({
         "name": "wicket/clearance",
         "head_sha": head_sha,
         "status": "completed",
-        "conclusion": receipt.clearance_conclusion,
+        "conclusion": gh_conclusion,
         "output": {
             "title": format_check_run_title(receipt),
             "summary": summary_with_marker,

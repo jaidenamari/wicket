@@ -601,7 +601,7 @@ fn cli_end_to_end_host_repo_scenarios() {
         .unwrap();
     assert!(low_out.status.success(), "Clean Low PR must exit 0");
     let low_md = String::from_utf8_lossy(&low_out.stdout);
-    assert!(low_md.contains("### Wicket: `Show` — Fast-Lane Clearance"));
+    assert!(low_md.contains("### Wicket: `Show` — Ready to Merge"));
 
     // 2. Sneaky SQL timeout trigger declared Low -> Ask Owner (exit 1)
     g(&["checkout", "-qb", "pr-sql", &base_sha]);

@@ -1,0 +1,16 @@
+# Copy into `.github/workflows/wicket-review.yml` in your repository.
+# Zero-permission notifier so `wicket.yml` on the default branch refreshes clearance automatically whenever a PR review is submitted or dismissed.
+name: wicket-review
+
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+jobs:
+  review-event:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify Wicket gate of review change
+        run: echo "Review event (${{ github.event.action }}) on PR #${{ github.event.pull_request.number }}"
