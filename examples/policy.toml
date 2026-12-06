@@ -1,0 +1,94 @@
+# Drop into `.wicket/policy.toml` on your repository's default branch.
+schema_version = 1
+
+[checks]
+workflow_path = ".github/workflows/wicket-checks.yml"
+job_name_prefix = "wicket-checks"
+
+[control_plane]
+# Unioned automatically with mandatory built-ins:
+#   [".github/**", ".wicket/**", "CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"]
+extra_patterns = [
+  "Cargo.toml",
+  "Cargo.lock",
+  "package.json",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "tsconfig*.json",
+]
+
+[size_thresholds]
+low_max_lines = 99
+medium_max_lines = 399
+
+[[low_allowlist]]
+id = "LOW_DOCS"
+path_pattern = "docs/**/*.md"
+forbid_added_patterns = ["<script\\b", "<iframe\\b"]
+
+[[low_allowlist]]
+id = "LOW_UI_STYLES"
+path_pattern = "apps/frontend/src/styles/*.css"
+allowed_css_properties = [
+  "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+  "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
+  "gap", "row-gap", "column-gap",
+  "color", "background-color",
+  "border", "border-radius", "border-color",
+  "font-size", "font-weight", "line-height", "text-align",
+  "width", "max-width", "min-width", "height", "max-height", "min-height",
+]
+forbid_added_patterns = ["display\\s*:\\s*none", "visibility\\s*:\\s*hidden", "@import\\b", "url\\s*\\("]
+
+[[high_paths]]
+id = "HIGH_MIGRATIONS"
+path_pattern = "**/migrations/**"
+
+[[high_paths]]
+id = "HIGH_AUTH"
+path_pattern = "**/auth/**"
+
+[[high_paths]]
+id = "HIGH_INFRA"
+path_pattern = "**/infra/**"
+
+[[high_line_triggers]]
+id = "TRIG_SQL_DDL"
+pattern = "\\b(ALTER\\s+TABLE|DROP\\s+TABLE|TRUNCATE\\s+TABLE)\\b"
+target = "both"
+
+[[high_line_triggers]]
+id = "TRIG_SQL_TIMEOUT"
+pattern = "\\bSET\\s+(LOCAL\\s+)?statement_timeout\\b"
+target = "both"
+
+[[conventions]]
+id = "CONV-01"
+tier = "high"
+summary = "Multi-tenant queries and exports must enforce explicit tenant/organization scoping."
+
+[[conventions]]
+id = "CONV-02"
+tier = "high"
+summary = "Never swallow runtime or write failures with empty catch/ignored Result blocks."
+
+[test_obligations.C_stateful_workflow]
+description = "Backend routes, handlers, and UI components"
+paths = ["apps/backend/src/**", "apps/frontend/src/**", "src/**"]
+expected_automated = ["typecheck", "test"]
+max_test_to_code_ratio = 3.0
+
+[reviewers]
+# Fallback owners required ONLY on control-plane files and paths unmatched by CODEOWNERS.
+# Does NOT override explicit CODEOWNERS rules.
+core_maintainers = ["replace-with-maintainer-login"]
+
+# Static snapshot mapping `@org/team` entries in CODEOWNERS to GitHub user logins
+# (required because standard Actions `GITHUB_TOKEN` cannot read `/orgs/{org}/teams/.../members`).
+[reviewers.teams]
+"@your-org/security" = ["alice", "bob"]
+
+# Optional peer pools for `Medium` (`ask-peer`) changes; paths not listed here fall back to CODEOWNERS.
+[reviewers.domains.frontend]
+paths = ["apps/frontend/**"]
+peers = ["carol", "dave"]

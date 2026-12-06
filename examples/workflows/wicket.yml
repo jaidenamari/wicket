@@ -1,0 +1,236 @@
+# Copy into `.github/workflows/wicket.yml` in your repository.
+# Replace `<PINNED_40_CHAR_WICKET_COMMIT_SHA>` with the exact Wicket release commit SHA.
+name: wicket
+
+on:
+  workflow_run:
+    workflows: ["wicket-checks"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull request number to evaluate"
+        required: true
+        type: string
+      head_sha:
+        description: "Exact 40-char PR head SHA to authorize (aborts if PR head moved)"
+        required: true
+        type: string
+      run_judge:
+        description: "Run paid LLM judge (set false to refresh review clearance keylessly)"
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: wicket-gate-${{ inputs.pr_number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  # Job 1: Resolve PR & evaluate deterministic Guard + Floor strictly from trusted default branch (zero secrets).
+  policy:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      gate_sha: ${{ steps.eval.outputs.gate_sha }}
+      pr_number: ${{ steps.eval.outputs.pr_number }}
+      base_sha: ${{ steps.eval.outputs.base_sha }}
+      head_sha: ${{ steps.eval.outputs.head_sha }}
+      merge_sha: ${{ steps.eval.outputs.merge_sha }}
+      policy_digest: ${{ steps.eval.outputs.policy_digest }}
+      policy_valid: ${{ steps.eval.outputs.policy_valid }}
+      base_tier: ${{ steps.eval.outputs.base_tier }}
+      is_same_repo: ${{ steps.eval.outputs.is_same_repo }}
+    steps:
+      - name: Checkout trusted default branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Determine PR number and fetch candidate refs
+        id: prep
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          INPUT_PR: ${{ inputs.pr_number }}
+          WR_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          WR_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          PR_NUM="${INPUT_PR:-$WR_PR}"
+          if [ -z "$PR_NUM" ] && [ -n "$WR_SHA" ]; then
+            PR_NUM=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" \
+              --jq ".[] | select(.head.sha == \"${WR_SHA}\" or .merge_commit_sha == \"${WR_SHA}\") | .number" | head -n 1)
+          fi
+          if [ -z "$PR_NUM" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! [[ "$PR_NUM" =~ ^[0-9]+$ ]]; then
+            echo "Invalid pr_number" >&2
+            exit 1
+          fi
+          git fetch --no-tags origin "refs/pull/${PR_NUM}/head" "refs/pull/${PR_NUM}/merge" || git fetch --no-tags origin "refs/pull/${PR_NUM}/head"
+          echo "pr_num=$PR_NUM" >> "$GITHUB_OUTPUT"
+
+      - name: Run Wicket Policy
+        if: steps.prep.outputs.skip != 'true'
+        id: wicket_pol
+        uses: jaidenamari/wicket@<PINNED_40_CHAR_WICKET_COMMIT_SHA>
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          subcommand: policy
+          pr_number: ${{ steps.prep.outputs.pr_num }}
+          expected_head_sha: ${{ inputs.head_sha }}
+
+      - name: Export pinned SHAs and policy envelope
+        if: steps.prep.outputs.skip != 'true'
+        id: eval
+        env:
+          POL_JSON: ${{ steps.wicket_pol.outputs.json_output }}
+          PR_NUM: ${{ steps.prep.outputs.pr_num }}
+        run: |
+          echo "gate_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "pr_number=$PR_NUM" >> "$GITHUB_OUTPUT"
+          python3 -c '
+          import json, os
+          d = json.loads(os.environ["POL_JSON"])
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"base_sha={d[\"baseSha\"]}\n")
+              f.write(f"head_sha={d[\"headSha\"]}\n")
+              f.write(f"merge_sha={d[\"mergeCommitSha\"]}\n")
+              f.write(f"policy_digest={d[\"policyDigest\"]}\n")
+              f.write(f"policy_valid={str(d[\"policyValid\"]).lower()}\n")
+              f.write(f"base_tier={d[\"baseTier\"]}\n")
+              f.write(f"is_same_repo={str(d[\"isSameRepo\"]).lower()}\n")
+          '
+
+  # Job 2: Isolated paid LLM Judge — ONLY runs on authorized `workflow_dispatch` on default branch!
+  judge:
+    needs: [policy]
+    if: >-
+      needs.policy.outputs.pr_number != '' &&
+      needs.policy.outputs.policy_valid == 'true' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      inputs.run_judge != false &&
+      needs.policy.outputs.is_same_repo == 'true' &&
+      needs.policy.outputs.base_tier != 'high'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
+    outputs:
+      ratchet_b64: ${{ steps.extract.outputs.ratchet_b64 }}
+    steps:
+      - name: Checkout exact pinned gate commit from policy job
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.policy.outputs.gate_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch candidate refs
+        env:
+          PR_NUM: ${{ needs.policy.outputs.pr_number }}
+        run: |
+          git fetch --no-tags origin "refs/pull/${PR_NUM}/head" "refs/pull/${PR_NUM}/merge" || git fetch --no-tags origin "refs/pull/${PR_NUM}/head"
+
+      - name: Run Wicket Judge
+        id: wicket_jdg
+        uses: jaidenamari/wicket@<PINNED_40_CHAR_WICKET_COMMIT_SHA>
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          ANTHROPIC_MODEL: ${{ vars.WICKET_ANTHROPIC_MODEL || 'claude-opus-5-5' }}
+        with:
+          subcommand: judge
+          pr_number: ${{ needs.policy.outputs.pr_number }}
+          expected_base_sha: ${{ needs.policy.outputs.base_sha }}
+          expected_head_sha: ${{ needs.policy.outputs.head_sha }}
+          expected_merge_sha: ${{ needs.policy.outputs.merge_sha }}
+          expected_policy_digest: ${{ needs.policy.outputs.policy_digest }}
+          models: ${{ vars.WICKET_MODELS || 'anthropic' }}
+
+      - name: Extract base64 RatchetVerdict
+        id: extract
+        env:
+          JDG_JSON: ${{ steps.wicket_jdg.outputs.json_output }}
+        run: |
+          python3 -c '
+          import json, os
+          d = json.loads(os.environ["JDG_JSON"])
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"ratchet_b64={d[\"ratchet_b64\"]}\n")
+          '
+
+  # Job 3: Authoritative publisher — posts `wicket/clearance` check-run and sticky Bot PR summary comment.
+  publish:
+    needs: [policy, judge]
+    if: >-
+      always() &&
+      needs.policy.outputs.pr_number != '' &&
+      (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
+      checks: write
+    outputs:
+      marker_sha256: ${{ steps.wicket_pub.outputs.marker_sha256 }}
+    steps:
+      - name: Checkout exact pinned gate commit from policy job
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.policy.outputs.gate_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch candidate refs
+        env:
+          PR_NUM: ${{ needs.policy.outputs.pr_number }}
+        run: |
+          git fetch --no-tags origin "refs/pull/${PR_NUM}/head" "refs/pull/${PR_NUM}/merge" || git fetch --no-tags origin "refs/pull/${PR_NUM}/head"
+
+      - name: Publish authoritative wicket/clearance check
+        id: wicket_pub
+        uses: jaidenamari/wicket@<PINNED_40_CHAR_WICKET_COMMIT_SHA>
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          subcommand: publish
+          pr_number: ${{ needs.policy.outputs.pr_number }}
+          expected_base_sha: ${{ needs.policy.outputs.base_sha }}
+          expected_head_sha: ${{ needs.policy.outputs.head_sha }}
+          expected_merge_sha: ${{ needs.policy.outputs.merge_sha }}
+          expected_policy_digest: ${{ needs.policy.outputs.policy_digest }}
+          judge_result: ${{ needs.judge.result }}
+          ratchet_b64: ${{ needs.judge.outputs.ratchet_b64 }}
+          gate_workflow_path: ".github/workflows/wicket.yml"
+          publish_github_check: "true"
+          comment_pr: "true"
+
+  # Job 4: Unforgeable run-owned marker attestation (`wicket-attest (<64-hex-sha256>)`).
+  attest:
+    needs: [publish]
+    if: always() && needs.publish.outputs.marker_sha256 != ''
+    name: wicket-attest (${{ needs.publish.outputs.marker_sha256 }})
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Attest marker digest on trusted gate run
+        run: echo "Attested marker ${{ needs.publish.outputs.marker_sha256 }}"

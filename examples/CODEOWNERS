@@ -1,0 +1,5 @@
+# Example `.github/CODEOWNERS` (last matching pattern wins per file)
+*                       @replace-with-maintainer-login
+/apps/frontend/         @carol @dave
+/apps/backend/auth/     @your-org/security
+/apps/backend/billing/  @alice

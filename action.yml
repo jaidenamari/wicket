@@ -1,0 +1,200 @@
+name: "Wicket — Up-Only PR Risk Gate"
+description: "Standalone Rust pull-request risk floor, monotone LLM ratchet, and GitHub clearance router"
+author: "Jaiden Amari"
+
+inputs:
+  subcommand:
+    description: "Wicket subcommand to execute: policy | judge | publish | check | preview"
+    required: true
+  repo_dir:
+    description: "Path to the checked-out host repository"
+    required: false
+    default: "."
+  pr_number:
+    description: "Pull request number"
+    required: false
+    default: ""
+  expected_base_sha:
+    description: "Expected 40-char PR base SHA"
+    required: false
+    default: ""
+  expected_head_sha:
+    description: "Expected 40-char PR head SHA"
+    required: false
+    default: ""
+  expected_merge_sha:
+    description: "Expected 40-char merge commit SHA"
+    required: false
+    default: ""
+  expected_policy_digest:
+    description: "Expected 16-hex policy digest from policy job"
+    required: false
+    default: ""
+  models:
+    description: "Judge model spec (e.g. anthropic:claude-opus-5-5, openai:gpt-5, offline)"
+    required: false
+    default: ""
+  judge_result:
+    description: "Result status of the upstream judge job (success | skipped | failure | cancelled)"
+    required: false
+    default: ""
+  ratchet_b64:
+    description: "Base64-encoded RatchetVerdict envelope from the upstream judge job"
+    required: false
+    default: ""
+  gate_workflow_path:
+    description: "Expected gate workflow path in host repository (defaults to .github/workflows/wicket.yml)"
+    required: false
+    default: ".github/workflows/wicket.yml"
+  publish_github_check:
+    description: "Publish wicket/clearance check-run to GitHub"
+    required: false
+    default: "false"
+  comment_pr:
+    description: "Upsert sticky Bot PR summary comment"
+    required: false
+    default: "false"
+  format:
+    description: "Output format: json | markdown"
+    required: false
+    default: "json"
+  build_from_source:
+    description: "Force building wicket from the pinned Action source directory"
+    required: false
+    default: "false"
+
+outputs:
+  json_output:
+    description: "Raw JSON stdout emitted by wicket (for policy / judge jobs)"
+    value: ${{ steps.run_wicket.outputs.json_output }}
+  marker_sha256:
+    description: "64-hex SHA-256 marker digest emitted by publish for the wicket-attest job"
+    value: ${{ steps.run_wicket.outputs.marker_sha256 }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Resolve or build isolated Wicket Rust binary
+      id: bin
+      shell: bash
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        ACTION_REPO: ${{ github.action_repository }}
+        ACTION_REF: ${{ github.action_ref }}
+        FORCE_BUILD: ${{ inputs.build_from_source }}
+      run: |
+        set -euo pipefail
+        BIN_DIR="${RUNNER_TEMP}/wicket-bin"
+        mkdir -p "$BIN_DIR"
+        WICKET_BIN="${BIN_DIR}/wicket"
+
+        OS="$(uname -s)"
+        ARCH="$(uname -m)"
+        ASSET=""
+        if [ "$OS" = "Linux" ] && [ "$ARCH" = "x86_64" ]; then
+          ASSET="wicket-x86_64-unknown-linux-gnu"
+        elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
+          ASSET="wicket-aarch64-apple-darwin"
+        fi
+
+        DOWNLOADED="false"
+        if [ "$FORCE_BUILD" != "true" ] && [ -n "$ASSET" ] && [ -n "$ACTION_REPO" ] && [ -n "$ACTION_REF" ] && [ -s "${ACTION_DIR}/checksums.sha256" ]; then
+          EXPECTED_LINE="$(grep -E "^[0-9a-f]{64}  ${ASSET}\$" "${ACTION_DIR}/checksums.sha256" || true)"
+          if [ -n "$EXPECTED_LINE" ]; then
+            TMP_ASSET="${BIN_DIR}/${ASSET}"
+            curl -fsSL --retry 2 -o "$TMP_ASSET" "https://github.com/${ACTION_REPO}/releases/download/${ACTION_REF}/${ASSET}"
+            VERIFY_OK="false"
+            if command -v sha256sum >/dev/null 2>&1; then
+              (cd "$BIN_DIR" && printf '%s\n' "$EXPECTED_LINE" | sha256sum -c - >/dev/null 2>&1) && VERIFY_OK="true"
+            else
+              (cd "$BIN_DIR" && printf '%s\n' "$EXPECTED_LINE" | shasum -a 256 -c - >/dev/null 2>&1) && VERIFY_OK="true"
+            fi
+            if [ "$VERIFY_OK" = "true" ]; then
+              mv "$TMP_ASSET" "$WICKET_BIN"
+              chmod 0755 "$WICKET_BIN"
+              DOWNLOADED="true"
+            else
+              echo "SHA-256 mismatch on downloaded release asset ${ASSET}; aborting" >&2
+              rm -f "$TMP_ASSET"
+              exit 1
+            fi
+          fi
+        fi
+
+        if [ "$DOWNLOADED" != "true" ]; then
+          # Build strictly inside ACTION_DIR with isolated CARGO_TARGET_DIR and scrubbed wrapper env
+          # so candidate repository .cargo/config.toml or rust-toolchain files are NEVER read!
+          (
+            cd "$ACTION_DIR"
+            export CARGO_TARGET_DIR="${RUNNER_TEMP}/wicket-cargo-target"
+            unset RUSTC_WRAPPER CARGO_BUILD_RUSTC_WRAPPER RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+            cargo build --release --locked
+            cp "${CARGO_TARGET_DIR}/release/wicket" "$WICKET_BIN"
+            chmod 0755 "$WICKET_BIN"
+          )
+        fi
+
+        echo "wicket_bin=${WICKET_BIN}" >> "$GITHUB_OUTPUT"
+
+    - name: Execute Wicket with typed argv
+      id: run_wicket
+      shell: bash
+      env:
+        WICKET_BIN: ${{ steps.bin.outputs.wicket_bin }}
+        IN_SUBCOMMAND: ${{ inputs.subcommand }}
+        IN_REPO_DIR: ${{ inputs.repo_dir }}
+        IN_PR: ${{ inputs.pr_number }}
+        IN_EXP_BASE: ${{ inputs.expected_base_sha }}
+        IN_EXP_HEAD: ${{ inputs.expected_head_sha }}
+        IN_EXP_MERGE: ${{ inputs.expected_merge_sha }}
+        IN_EXP_POLICY: ${{ inputs.expected_policy_digest }}
+        IN_MODELS: ${{ inputs.models }}
+        IN_JUDGE_RESULT: ${{ inputs.judge_result }}
+        IN_RATCHET_B64: ${{ inputs.ratchet_b64 }}
+        IN_GATE_WF: ${{ inputs.gate_workflow_path }}
+        IN_PUBLISH_CHECK: ${{ inputs.publish_github_check }}
+        IN_COMMENT_PR: ${{ inputs.comment_pr }}
+        IN_FORMAT: ${{ inputs.format }}
+      run: |
+        set -euo pipefail
+        case "$IN_SUBCOMMAND" in
+          policy|judge|publish|check|preview) ;;
+          *) echo "Unsupported wicket subcommand: $IN_SUBCOMMAND" >&2; exit 1 ;;
+        esac
+
+        ARGV=("$IN_SUBCOMMAND" "--repo-dir" "$IN_REPO_DIR" "--format" "$IN_FORMAT")
+        [ -n "$IN_PR" ] && ARGV+=("--pr" "$IN_PR")
+        [ -n "$IN_EXP_BASE" ] && ARGV+=("--expected-base-sha" "$IN_EXP_BASE")
+        [ -n "$IN_EXP_HEAD" ] && ARGV+=("--expected-head-sha" "$IN_EXP_HEAD")
+        [ -n "$IN_EXP_MERGE" ] && ARGV+=("--expected-merge-sha" "$IN_EXP_MERGE")
+        [ -n "$IN_EXP_POLICY" ] && ARGV+=("--expected-policy-digest" "$IN_EXP_POLICY")
+        [ -n "$IN_MODELS" ] && ARGV+=("--models" "$IN_MODELS")
+        [ -n "$IN_JUDGE_RESULT" ] && ARGV+=("--judge-result" "$IN_JUDGE_RESULT")
+        [ -n "$IN_RATCHET_B64" ] && ARGV+=("--ratchet-b64" "$IN_RATCHET_B64")
+        [ -n "$IN_GATE_WF" ] && ARGV+=("--gate-workflow-path" "$IN_GATE_WF")
+        [ "$IN_PUBLISH_CHECK" = "true" ] && ARGV+=("--publish-github-check")
+        [ "$IN_COMMENT_PR" = "true" ] && ARGV+=("--comment-pr")
+
+        DIGEST_FILE="$(mktemp)"
+        OUT_FILE="$(mktemp)"
+        ARGV+=("--marker-digest-file" "$DIGEST_FILE" "--summary-file" "$GITHUB_STEP_SUMMARY")
+
+        set +e
+        "$WICKET_BIN" "${ARGV[@]}" > "$OUT_FILE"
+        EXIT_CODE=$?
+        set -e
+
+        cat "$OUT_FILE"
+        if [ -s "$DIGEST_FILE" ]; then
+          echo "marker_sha256=$(cat "$DIGEST_FILE")" >> "$GITHUB_OUTPUT"
+        fi
+        DELIM="WICKET_EOF_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+        {
+          echo "json_output<<${DELIM}"
+          cat "$OUT_FILE"
+          echo ""
+          echo "${DELIM}"
+        } >> "$GITHUB_OUTPUT"
+
+        rm -f "$DIGEST_FILE" "$OUT_FILE"
+        exit "$EXIT_CODE"

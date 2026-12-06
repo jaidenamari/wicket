@@ -1,0 +1,2 @@
+# Empty on source development branches (triggers isolated cargo build --release --locked).
+# Populated on tagged GitHub Releases with exact `<64-hex-sha256>  wicket-<target>` lines.

@@ -1,0 +1,48 @@
+# Copy into `.github/workflows/wicket-checks.yml` in your repository
+# and replace the final `run:` command with your repo's own typecheck + test suite.
+name: wicket-checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      merge_sha: ${{ steps.shas.outputs.merge_sha }}
+      base_sha: ${{ steps.shas.outputs.base_sha }}
+      head_sha: ${{ steps.shas.outputs.head_sha }}
+    steps:
+      - id: shas
+        env:
+          MERGE_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ ! "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]] || [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || [[ ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Invalid SHA inputs" >&2
+            exit 1
+          fi
+          echo "merge_sha=$MERGE_SHA" >> "$GITHUB_OUTPUT"
+          echo "base_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: [prepare]
+    name: wicket-checks (${{ needs.prepare.outputs.merge_sha }}:${{ needs.prepare.outputs.base_sha }}:${{ needs.prepare.outputs.head_sha }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout immutable merge commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # Replace with your stack's setup + verification command (e.g. Node/pnpm, Rust, Python, Go):
+      - name: Run application verification suite
+        run: |
+          echo "Replace this step with your repository's typecheck + test command (e.g. pnpm check && pnpm test)"

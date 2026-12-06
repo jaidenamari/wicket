@@ -1,0 +1,28 @@
+[package]
+name = "wicket"
+version = "0.1.0"
+edition = "2021"
+description = "Up-only pull-request risk gate and standalone GitHub Action"
+license = "MIT"
+
+[lib]
+name = "wicket"
+path = "src/lib.rs"
+
+[[bin]]
+name = "wicket"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+clap = { version = "4.5", features = ["derive", "env"] }
+regex = "1.11"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+toml = "0.8"
+ureq = { version = "2.12", default-features = false, features = ["tls", "json"] }
+
+[dev-dependencies]
+proptest = "1.6"
+tempfile = "3.14"
