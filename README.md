@@ -1,4 +1,4 @@
-<img src="assets/logo.svg" width="128" height="128" alt="Wicket logo: a small open door in a castle gate">
+<img src="assets/header.svg" width="100%" alt="An old stone wall at night under a waning moon; the small door in its gate stands open and lit">
 
 # Wicket
 
