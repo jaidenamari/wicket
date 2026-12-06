@@ -22,7 +22,7 @@ Wicket reads two files from your **default branch** (`base_sha` via `git cat-fil
 Copy [`examples/policy.toml`](examples/policy.toml) to `.wicket/policy.toml` in your repository and customize it for your directory layout:
 
 1. **`[control_plane]` (`extra_patterns`):**
-   Wicket automatically treats `.github/**`, `.wicket/**`, and `CODEOWNERS` as `High` control-plane files. Add every build, dependency, or test-runner config file that could alter what `wicket-checks.yml` executes (`package.json`, `pnpm-lock.yaml`, `tsconfig*.json`, `Cargo.toml`, `Cargo.lock`, `Makefile`, `turbo.json`, etc.).
+   Wicket automatically treats `.github/**`, `.wicket/**`, and `CODEOWNERS` as `High` control-plane files. Add repo-relative glob patterns for every build, dependency, or test-runner config file that could alter what `wicket-checks.yml` executes (`**/package.json`, `pnpm-lock.yaml`, `**/tsconfig*.json`, `**/Cargo.toml`, `Cargo.lock`, `**/build.rs`, `Makefile`, `turbo.json`, etc.). Use `**/` prefixes so workspace subpackages in monorepos are covered too.
 2. **`[[low_allowlist]]`:**
    Keep this small and closed (e.g. `docs/**/*.md` and pure spacing/color stylesheets). Any file outside `low_allowlist` starts at **`Medium`** (`ask-peer`) or **`High`** (`ask-owner`).
 3. **`[[high_paths]]` & `[[high_line_triggers]]`:**
@@ -49,7 +49,7 @@ Wicket reads `.github/CODEOWNERS` (or `CODEOWNERS` / `docs/CODEOWNERS`) from `ba
 ## Step 3 — Add the Two GitHub Actions Workflows
 
 1. Copy [`examples/workflows/wicket-checks.yml`](examples/workflows/wicket-checks.yml) to `.github/workflows/wicket-checks.yml` and set the final `run:` step to your repository's verification command (for example `pnpm install --frozen-lockfile && pnpm typecheck && pnpm test` or `cargo test --locked`).
-2. Copy [`examples/workflows/wicket.yml`](examples/workflows/wicket.yml) to `.github/workflows/wicket.yml` and replace `<PINNED_40_CHAR_WICKET_COMMIT_SHA>` with the full 40-character commit SHA of the Wicket release you are pinning.
+2. Copy [`examples/workflows/wicket.yml`](examples/workflows/wicket.yml) to `.github/workflows/wicket.yml` and replace `<PINNED_40_CHAR_WICKET_COMMIT_SHA>` with the full 40-character commit SHA of the Wicket release you are pinning (no GitHub Marketplace listing is required—GitHub Actions resolves `uses: jaidenamari/wicket@<SHA>` directly from the public repository).
 
 > **Default-branch scope:** `wicket.yml` enforces pull requests targeting your repository's default branch (`main` / `master`). Pull requests targeting non-default release branches fail closed unless evaluated locally via `wicket check`.
 

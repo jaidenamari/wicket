@@ -117,6 +117,9 @@ struct CommonArgs {
     marker_digest_file: Option<PathBuf>,
 
     #[arg(long)]
+    github_output: Option<PathBuf>,
+
+    #[arg(long)]
     summary_file: Option<PathBuf>,
 
     #[arg(long, value_enum, default_value_t = OutputFormat::Json)]
@@ -333,6 +336,25 @@ fn real_main() -> Result<(), String> {
                 "reasons": [format!("POLICY_LOAD_FAILED:{err}")],
             }),
         };
+        if let Some(gh_out) = &args.github_output {
+            let mut f = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(gh_out)
+                .map_err(|e| format!("Failed opening github_output file: {e}"))?;
+            writeln!(
+                f,
+                "base_sha={}\nhead_sha={}\nmerge_sha={}\npolicy_digest={}\npolicy_valid={}\nbase_tier={}\nis_same_repo={}",
+                out["baseSha"].as_str().unwrap_or(""),
+                out["headSha"].as_str().unwrap_or(""),
+                out["mergeCommitSha"].as_str().unwrap_or(""),
+                out["policyDigest"].as_str().unwrap_or(""),
+                out["policyValid"].as_bool().unwrap_or(false),
+                out["baseTier"].as_str().unwrap_or("high"),
+                out["isSameRepo"].as_bool().unwrap_or(false),
+            )
+            .map_err(|e| format!("Failed writing github_output file: {e}"))?;
+        }
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
         return Ok(());
     }
@@ -366,9 +388,19 @@ fn real_main() -> Result<(), String> {
             Duration::from_millis(args.timeout_ms),
         );
         let raw_json = serde_json::to_string(&verdict).map_err(|e| e.to_string())?;
+        let b64 = B64.encode(raw_json.as_bytes());
+        if let Some(gh_out) = &args.github_output {
+            let mut f = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(gh_out)
+                .map_err(|e| format!("Failed opening github_output file: {e}"))?;
+            writeln!(f, "ratchet_b64={b64}")
+                .map_err(|e| format!("Failed writing github_output file: {e}"))?;
+        }
         let out = json!({
             "verdict": verdict,
-            "ratchet_b64": B64.encode(raw_json.as_bytes()),
+            "ratchet_b64": b64,
         });
         println!("{}", serde_json::to_string(&out).unwrap());
         return Ok(());

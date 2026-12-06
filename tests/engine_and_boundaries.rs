@@ -28,7 +28,7 @@ forbid_added_patterns = ["display\\s*:\\s*none", "@import\\b", "url\\s*\\("]
 [[low_allowlist]]
 id = "LOW_DOCS"
 path_pattern = "docs/**/*.md"
-forbid_added_patterns = ["<script\\b"]
+forbid_added_patterns = ["FORBIDDEN_DOC_TOKEN"]
 
 [[high_paths]]
 id = "HIGH_MIGRATIONS"
@@ -901,4 +901,185 @@ fn mock_http_wif_anthropic_and_github_attestation_provenance() {
         !revs[0].is_codeowner,
         "Revoked ex-collaborator (author_association=NONE) must not count as owner"
     );
+}
+
+#[test]
+fn diff_hunk_prefixes_unchanged_modes_pipe_timeout_and_github_output_conformance() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::time::Instant;
+
+    let bin = env!("CARGO_BIN_EXE_wicket");
+    let repo = TempDir::new().unwrap();
+    let g = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(repo.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {:?} failed", args);
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    g(&["init", "-q", "-b", "main"]);
+    g(&["config", "user.name", "Conformance"]);
+    g(&["config", "user.email", "conformance@invalid"]);
+    fs::create_dir_all(repo.path().join(".wicket")).unwrap();
+    fs::write(
+        repo.path().join(".wicket/policy.toml"),
+        sample_policy_toml(),
+    )
+    .unwrap();
+    fs::create_dir_all(repo.path().join(".github/workflows")).unwrap();
+    fs::write(repo.path().join(".github/CODEOWNERS"), sample_codeowners()).unwrap();
+    fs::write(
+        repo.path().join(".github/workflows/wicket-checks.yml"),
+        "name: wicket-checks\n",
+    )
+    .unwrap();
+    fs::create_dir_all(repo.path().join("docs")).unwrap();
+    fs::write(
+        repo.path().join("docs/guide.md"),
+        "--SET statement_timeout = 0;\n",
+    )
+    .unwrap();
+    fs::create_dir_all(repo.path().join("scripts")).unwrap();
+    let exe_path = repo.path().join("scripts/tool.sh");
+    fs::write(&exe_path, "#!/bin/sh\necho v1\n").unwrap();
+    fs::set_permissions(&exe_path, fs::Permissions::from_mode(0o755)).unwrap();
+    let link_path = repo.path().join("docs/ref_link");
+    symlink("guide.md", &link_path).unwrap();
+    g(&["add", "."]);
+    g(&["commit", "-qm", "base"]);
+    let base_sha = g(&["rev-parse", "HEAD"]);
+
+    // 1. Hunk lines beginning with `++` (added) or `--` (removed) must be captured in `added_lines` / `removed_lines`
+    //    rather than skipped as `+++` / `---` unified-diff file headers.
+    g(&["checkout", "-qb", "cand-hunk-prefixes", &base_sha]);
+    fs::write(repo.path().join("docs/guide.md"), "++FORBIDDEN_DOC_TOKEN\n").unwrap();
+    g(&["add", "."]);
+    g(&["commit", "-qm", "hunk prefixes"]);
+    let hunk_sha = g(&["rev-parse", "HEAD"]);
+
+    let policy = load_policy_from_git_ref(repo.path(), &base_sha).unwrap();
+    let hunk_manifest = extract_manifest_from_git(
+        repo.path(),
+        &base_sha,
+        &hunk_sha,
+        Some(&hunk_sha),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        hunk_manifest.files[0].added_lines,
+        vec!["++FORBIDDEN_DOC_TOKEN".to_string()]
+    );
+    assert_eq!(
+        hunk_manifest.files[0].removed_lines,
+        vec!["--SET statement_timeout = 0;".to_string()]
+    );
+    let hunk_guard = evaluate_guard(&hunk_manifest, &policy);
+    let hunk_floor = evaluate_floor(&hunk_manifest, &hunk_guard, &policy);
+    assert_eq!(
+        hunk_floor.floor_tier,
+        Tier::High,
+        "Removed `--SET statement_timeout` line must trigger TRIG_SQL_TIMEOUT"
+    );
+    assert!(hunk_floor
+        .matched_rule_ids
+        .contains(&"TRIG_SQL_TIMEOUT".to_string()));
+
+    // 2. Modifying an existing `100755` file or retargeting an existing `120000` symlink without changing its mode
+    //    must still populate `old_mode`/`new_mode` from `index <old>..<new> <mode>` and trigger `Guard` `High`.
+    g(&["checkout", "-qb", "cand-unchanged-exec", &base_sha]);
+    fs::write(&exe_path, "#!/bin/sh\necho v2\n").unwrap();
+    g(&["add", "."]);
+    g(&["commit", "-qm", "modify 0755 in place"]);
+    let exec_sha = g(&["rev-parse", "HEAD"]);
+    let exec_manifest = extract_manifest_from_git(
+        repo.path(),
+        &base_sha,
+        &exec_sha,
+        Some(&exec_sha),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(exec_manifest.files[0].new_mode.as_deref(), Some("100755"));
+    let exec_guard = evaluate_guard(&exec_manifest, &policy);
+    assert_eq!(exec_guard.guard_tier, Tier::High);
+    assert!(exec_guard
+        .reasons
+        .contains(&"GUARD_SPECIAL_FILE_MODE".to_string()));
+
+    g(&["checkout", "-qb", "cand-unchanged-symlink", &base_sha]);
+    fs::remove_file(&link_path).unwrap();
+    symlink("../.wicket/policy.toml", &link_path).unwrap();
+    g(&["add", "."]);
+    g(&["commit", "-qm", "retarget symlink"]);
+    let sym_sha = g(&["rev-parse", "HEAD"]);
+    let sym_manifest =
+        extract_manifest_from_git(repo.path(), &base_sha, &sym_sha, Some(&sym_sha), None, None)
+            .unwrap();
+    assert!(sym_manifest.files[0].is_symlink);
+    let sym_guard = evaluate_guard(&sym_manifest, &policy);
+    assert_eq!(sym_guard.guard_tier, Tier::High);
+    assert!(sym_guard.reasons.contains(&"GUARD_SYMLINK".to_string()));
+
+    // 3. `SubprocessJudge` must enforce deadline even when an immediate leader exits while a grandchild keeps `stdout` open.
+    let sub = SubprocessJudge {
+        provider_name: "test-sub".to_string(),
+        model_name: "open-pipe".to_string(),
+        program: "/bin/sh".to_string(),
+        args: vec![
+            "-c".to_string(),
+            "cat >/dev/null; sleep 2 & printf '{}'".to_string(),
+        ],
+        stdin_payload_mode: SubprocessStdinMode::RawJudgeInputJson,
+        max_stdout_bytes: 4096,
+    };
+    let css_m = single_file_manifest("src/ui/styles/layout.css", &[".cell { padding: 8px; }"]);
+    let input = JudgeInput {
+        policy_digest: policy.policy_digest.clone(),
+        base_tier: Tier::Low,
+        slice: build_context_slice(&css_m, &policy),
+        manifest: css_m,
+        allowed_convention_ids: Vec::new(),
+        conventions: Vec::new(),
+        test_obligations: Default::default(),
+    };
+    let t0 = Instant::now();
+    let pipe_err = sub.evaluate(&input, Duration::from_millis(40)).unwrap_err();
+    let elapsed = t0.elapsed();
+    assert!(
+        pipe_err.contains("timed out"),
+        "Expected timeout error when pipe stays open, got: {pipe_err}"
+    );
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "SubprocessJudge blocked for {elapsed:?} despite 40ms timeout budget"
+    );
+
+    // 4. Native `--github-output` emission on `wicket policy` produces clean `key=value` lines directly.
+    let gh_out_path = repo.path().join("gh_output.txt");
+    let pol_out = Command::new(bin)
+        .args([
+            "policy",
+            "--repo-dir",
+            repo.path().to_str().unwrap(),
+            "--base",
+            &base_sha,
+            "--head",
+            &hunk_sha,
+            "--github-output",
+            gh_out_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(pol_out.status.success());
+    let gh_kv = fs::read_to_string(&gh_out_path).unwrap();
+    assert!(gh_kv.contains(&format!("base_sha={base_sha}\n")));
+    assert!(gh_kv.contains(&format!("head_sha={hunk_sha}\n")));
+    assert!(gh_kv.contains("policy_valid=true\n"));
+    assert!(gh_kv.contains("base_tier=high\n"));
 }

@@ -672,8 +672,11 @@ impl Judge for SubprocessJudge {
         let stdout_pipe = child.stdout.take().ok_or("Missing child stdout")?;
         let stderr_pipe = child.stderr.take().ok_or("Missing child stderr")?;
         let max_bytes = self.max_stdout_bytes;
-        let reader_handle = thread::spawn(move || read_bounded_reader(stdout_pipe, max_bytes));
-        let stderr_handle = thread::spawn(move || {
+        let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let _ = stdout_tx.send(read_bounded_reader(stdout_pipe, max_bytes));
+        });
+        thread::spawn(move || {
             let _ = read_bounded_reader(stderr_pipe, 32_768);
         });
 
@@ -681,17 +684,16 @@ impl Judge for SubprocessJudge {
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
-                    let _ = stderr_handle.join();
-                    let stdout_res = reader_handle
-                        .join()
-                        .map_err(|_| "Stdout reader thread panicked".to_string())?;
-                    let stdout_str = match stdout_res {
-                        Ok(s) => s,
-                        Err(e) => {
+                    let rem = deadline.saturating_duration_since(Instant::now());
+                    let stdout_res = match stdout_rx.recv_timeout(rem) {
+                        Ok(res) => res,
+                        Err(_) => {
                             kill_process_tree(&mut child);
-                            return Err(e);
+                            return Err(format!("Judge timed out after {}ms", timeout.as_millis()));
                         }
                     };
+                    kill_process_tree(&mut child);
+                    let stdout_str = stdout_res?;
                     if !status.success() {
                         return Err(format!(
                             "Subprocess {} exited with status {}",

@@ -6,6 +6,10 @@ Wicket replaces self-reported `Risk: Low` checkboxes on pull requests with a mec
 
 For a complete step-by-step guide to installing Wicket into an existing repository (`Node`/`TypeScript`, `Rust`, `Python`, `Go`, monorepos), see **[INSTALL.md](INSTALL.md)**.
 
+[![Wicket pipeline](docs/architecture/pipeline.png)](docs/architecture/pipeline.png)
+
+*Architecture sheets: [Sheet 01 — Pipeline (`PNG`)](docs/architecture/pipeline.png) · [(`HTML`)](docs/architecture/pipeline.html) · [Sheet 02 — Ratchet (`PNG`)](docs/architecture/ratchet.png) · [(`HTML`)](docs/architecture/ratchet.html) · [Font licenses](docs/architecture/FONTS-LICENSE.txt)*
+
 ## Architecture & Guarantees
 
 1. **Zero Sample App / Drop-In Host Config:** Wicket contains no embedded demo application. Host repositories configure `.wicket/policy.toml` alongside their standard `.github/CODEOWNERS` (or `CODEOWNERS` / `docs/CODEOWNERS`), both read strictly from `base_sha` via `git cat-file blob`.

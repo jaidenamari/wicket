@@ -67,6 +67,30 @@ outputs:
   json_output:
     description: "Raw JSON stdout emitted by wicket (for policy / judge jobs)"
     value: ${{ steps.run_wicket.outputs.json_output }}
+  base_sha:
+    description: "Resolved 40-char PR base SHA (emitted by policy subcommand)"
+    value: ${{ steps.run_wicket.outputs.base_sha }}
+  head_sha:
+    description: "Resolved 40-char PR head SHA (emitted by policy subcommand)"
+    value: ${{ steps.run_wicket.outputs.head_sha }}
+  merge_sha:
+    description: "Resolved 40-char merge commit SHA (emitted by policy subcommand)"
+    value: ${{ steps.run_wicket.outputs.merge_sha }}
+  policy_digest:
+    description: "16-hex SHA-256 digest of policy + CODEOWNERS at base_sha"
+    value: ${{ steps.run_wicket.outputs.policy_digest }}
+  policy_valid:
+    description: "Whether .wicket/policy.toml parsed cleanly (true | false)"
+    value: ${{ steps.run_wicket.outputs.policy_valid }}
+  base_tier:
+    description: "Computed deterministic base tier (low | medium | high)"
+    value: ${{ steps.run_wicket.outputs.base_tier }}
+  is_same_repo:
+    description: "Whether PR head originates from the same repository (true | false)"
+    value: ${{ steps.run_wicket.outputs.is_same_repo }}
+  ratchet_b64:
+    description: "Base64-encoded RatchetVerdict envelope (emitted by judge subcommand)"
+    value: ${{ steps.run_wicket.outputs.ratchet_b64 }}
   marker_sha256:
     description: "64-hex SHA-256 marker digest emitted by publish for the wicket-attest job"
     value: ${{ steps.run_wicket.outputs.marker_sha256 }}
@@ -177,7 +201,11 @@ runs:
 
         DIGEST_FILE="$(mktemp)"
         OUT_FILE="$(mktemp)"
-        ARGV+=("--marker-digest-file" "$DIGEST_FILE" "--summary-file" "$GITHUB_STEP_SUMMARY")
+        ARGV+=(
+          "--marker-digest-file" "$DIGEST_FILE"
+          "--github-output" "$GITHUB_OUTPUT"
+          "--summary-file" "$GITHUB_STEP_SUMMARY"
+        )
 
         set +e
         "$WICKET_BIN" "${ARGV[@]}" > "$OUT_FILE"

@@ -39,15 +39,15 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      gate_sha: ${{ steps.eval.outputs.gate_sha }}
-      pr_number: ${{ steps.eval.outputs.pr_number }}
-      base_sha: ${{ steps.eval.outputs.base_sha }}
-      head_sha: ${{ steps.eval.outputs.head_sha }}
-      merge_sha: ${{ steps.eval.outputs.merge_sha }}
-      policy_digest: ${{ steps.eval.outputs.policy_digest }}
-      policy_valid: ${{ steps.eval.outputs.policy_valid }}
-      base_tier: ${{ steps.eval.outputs.base_tier }}
-      is_same_repo: ${{ steps.eval.outputs.is_same_repo }}
+      gate_sha: ${{ steps.prep.outputs.gate_sha }}
+      pr_number: ${{ steps.prep.outputs.pr_num }}
+      base_sha: ${{ steps.wicket_pol.outputs.base_sha }}
+      head_sha: ${{ steps.wicket_pol.outputs.head_sha }}
+      merge_sha: ${{ steps.wicket_pol.outputs.merge_sha }}
+      policy_digest: ${{ steps.wicket_pol.outputs.policy_digest }}
+      policy_valid: ${{ steps.wicket_pol.outputs.policy_valid }}
+      base_tier: ${{ steps.wicket_pol.outputs.base_tier }}
+      is_same_repo: ${{ steps.wicket_pol.outputs.is_same_repo }}
     steps:
       - name: Checkout trusted default branch
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -65,6 +65,7 @@ jobs:
           WR_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
           WR_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
+          echo "gate_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           PR_NUM="${INPUT_PR:-$WR_PR}"
           if [ -z "$PR_NUM" ] && [ -n "$WR_SHA" ]; then
             PR_NUM=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" \
@@ -92,28 +93,6 @@ jobs:
           pr_number: ${{ steps.prep.outputs.pr_num }}
           expected_head_sha: ${{ inputs.head_sha }}
 
-      - name: Export pinned SHAs and policy envelope
-        if: steps.prep.outputs.skip != 'true'
-        id: eval
-        env:
-          POL_JSON: ${{ steps.wicket_pol.outputs.json_output }}
-          PR_NUM: ${{ steps.prep.outputs.pr_num }}
-        run: |
-          echo "gate_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "pr_number=$PR_NUM" >> "$GITHUB_OUTPUT"
-          python3 -c '
-          import json, os
-          d = json.loads(os.environ["POL_JSON"])
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-              f.write(f"base_sha={d[\"baseSha\"]}\n")
-              f.write(f"head_sha={d[\"headSha\"]}\n")
-              f.write(f"merge_sha={d[\"mergeCommitSha\"]}\n")
-              f.write(f"policy_digest={d[\"policyDigest\"]}\n")
-              f.write(f"policy_valid={str(d[\"policyValid\"]).lower()}\n")
-              f.write(f"base_tier={d[\"baseTier\"]}\n")
-              f.write(f"is_same_repo={str(d[\"isSameRepo\"]).lower()}\n")
-          '
-
   # Job 2: Isolated paid LLM Judge — ONLY runs on authorized `workflow_dispatch` on default branch!
   judge:
     needs: [policy]
@@ -131,7 +110,7 @@ jobs:
       pull-requests: read
       id-token: write
     outputs:
-      ratchet_b64: ${{ steps.extract.outputs.ratchet_b64 }}
+      ratchet_b64: ${{ steps.wicket_jdg.outputs.ratchet_b64 }}
     steps:
       - name: Checkout exact pinned gate commit from policy job
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -164,18 +143,6 @@ jobs:
           expected_merge_sha: ${{ needs.policy.outputs.merge_sha }}
           expected_policy_digest: ${{ needs.policy.outputs.policy_digest }}
           models: ${{ vars.WICKET_MODELS || 'anthropic' }}
-
-      - name: Extract base64 RatchetVerdict
-        id: extract
-        env:
-          JDG_JSON: ${{ steps.wicket_jdg.outputs.json_output }}
-        run: |
-          python3 -c '
-          import json, os
-          d = json.loads(os.environ["JDG_JSON"])
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-              f.write(f"ratchet_b64={d[\"ratchet_b64\"]}\n")
-          '
 
   # Job 3: Authoritative publisher — posts `wicket/clearance` check-run and sticky Bot PR summary comment.
   publish:

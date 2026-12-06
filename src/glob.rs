@@ -115,12 +115,16 @@ pub fn match_codeowners_pattern(norm_path: &str, raw_pattern: &str) -> bool {
         if dir_only {
             match_glob(norm_path, &format!("{core}/**"))
         } else {
-            // In GitHub CODEOWNERS, `/docs` or `src/auth` without glob wildcards matches both the file AND directory subtree,
-            // whereas wildcard patterns like `/docs/*.md` match the glob itself.
+            // In GitHub CODEOWNERS a pattern whose last segment is literal (`/docs`, `src/auth`, `**/logs`)
+            // matches that path and its whole subtree; a wildcard in the last segment (`docs/*`, `/docs/*.md`)
+            // matches only what the glob itself names, so `docs/*` does not own `docs/build-app/troubleshooting.md`.
+            let last_segment = core.rsplit('/').next().unwrap_or(core);
+            let literal_tail = !last_segment.contains('*') && !last_segment.contains('?');
             if !core.contains('*') && !core.contains('?') {
                 norm_path == core || norm_path.starts_with(&format!("{core}/"))
             } else {
                 match_glob(norm_path, core)
+                    || (literal_tail && match_glob(norm_path, &format!("{core}/**")))
             }
         }
     } else if dir_only {

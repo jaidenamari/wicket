@@ -9,12 +9,13 @@ job_name_prefix = "wicket-checks"
 # Unioned automatically with mandatory built-ins:
 #   [".github/**", ".wicket/**", "CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"]
 extra_patterns = [
-  "Cargo.toml",
+  "**/Cargo.toml",
   "Cargo.lock",
-  "package.json",
+  "**/build.rs",
+  "**/package.json",
   "package-lock.json",
   "pnpm-lock.yaml",
-  "tsconfig*.json",
+  "**/tsconfig*.json",
 ]
 
 [size_thresholds]

@@ -204,6 +204,21 @@ pub fn parse_unified_diff(diff_text: &str) -> Vec<DiffFile> {
                 cur.is_binary = true;
                 continue;
             }
+            if let Some(rest) = line.strip_prefix("index ") {
+                let mut parts = rest.split_whitespace();
+                let _ = parts.next();
+                if let Some(mode_tok) = parts.next() {
+                    if mode_tok.len() == 6 && mode_tok.chars().all(|c| c.is_ascii_digit()) {
+                        if cur.old_mode.is_none() {
+                            cur.old_mode = Some(mode_tok.to_string());
+                        }
+                        if cur.new_mode.is_none() {
+                            cur.new_mode = Some(mode_tok.to_string());
+                        }
+                    }
+                }
+                continue;
+            }
             if let Some(rest) = line.strip_prefix("--- ") {
                 cur.old_path = strip_git_prefix(rest, "a/");
                 if cur.old_path.is_none() && cur.status == DiffStatus::Modified {
@@ -233,25 +248,25 @@ pub fn parse_unified_diff(diff_text: &str) -> Vec<DiffFile> {
         }
 
         if in_hunk {
+            if line.starts_with("Subproject commit ") {
+                cur.is_submodule = true;
+                continue;
+            }
             if let Some(added) = line.strip_prefix('+') {
-                if !line.starts_with("+++") {
-                    cur.added_lines.push(added.to_string());
-                    cur.added_count += 1;
-                    if let Some(h) = current_hunk.as_mut() {
-                        h.lines.push(line.to_string());
-                    }
-                    continue;
+                cur.added_lines.push(added.to_string());
+                cur.added_count += 1;
+                if let Some(h) = current_hunk.as_mut() {
+                    h.lines.push(line.to_string());
                 }
+                continue;
             }
             if let Some(removed) = line.strip_prefix('-') {
-                if !line.starts_with("---") {
-                    cur.removed_lines.push(removed.to_string());
-                    cur.removed_count += 1;
-                    if let Some(h) = current_hunk.as_mut() {
-                        h.lines.push(line.to_string());
-                    }
-                    continue;
+                cur.removed_lines.push(removed.to_string());
+                cur.removed_count += 1;
+                if let Some(h) = current_hunk.as_mut() {
+                    h.lines.push(line.to_string());
                 }
+                continue;
             }
             if line.starts_with(' ') || line.starts_with('\\') {
                 if let Some(h) = current_hunk.as_mut() {
