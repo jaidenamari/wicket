@@ -1082,4 +1082,20 @@ fn diff_hunk_prefixes_unchanged_modes_pipe_timeout_and_github_output_conformance
     assert!(gh_kv.contains(&format!("head_sha={hunk_sha}\n")));
     assert!(gh_kv.contains("policy_valid=true\n"));
     assert!(gh_kv.contains("base_tier=high\n"));
+
+    // 5. Markdown receipt includes `GUARD_*` reasons in `Matched rules` so control-plane touches explain `High`.
+    let cp_m = single_file_manifest("Cargo.toml", &["version = \"0.2.0\""]);
+    let cp_checks = green_checks(&cp_m);
+    let cp_receipt = route_candidate(RouteOptions {
+        manifest: &cp_m,
+        policy: &policy,
+        checks: &cp_checks,
+        judges: &[],
+        ratchet_verdict: None,
+        prior_attempts: &[],
+        reviews: &[],
+        timeout: Duration::from_secs(5),
+    });
+    let cp_md = format_markdown_receipt(&cp_receipt);
+    assert!(cp_md.contains("`GUARD_CONTROL_PLANE:Cargo.toml`"));
 }

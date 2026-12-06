@@ -6,7 +6,7 @@ This guide walks through installing Wicket into an existing GitHub repository (f
 
 ## What You Define in Your Repository
 
-Wicket reads two files from your **default branch** (`base_sha` via `git cat-file blob`, never from the untrusted PR branch):
+Wicket reads two files from your **default branch** (`base_sha` via `git cat-file blob`, never from the untrusted PR branch), and runs from two workflow files that must also be on your default branch:
 
 | File in host repository | Purpose |
 | :--- | :--- |
@@ -49,9 +49,12 @@ Wicket reads `.github/CODEOWNERS` (or `CODEOWNERS` / `docs/CODEOWNERS`) from `ba
 ## Step 3 — Add the Two GitHub Actions Workflows
 
 1. Copy [`examples/workflows/wicket-checks.yml`](examples/workflows/wicket-checks.yml) to `.github/workflows/wicket-checks.yml` and set the final `run:` step to your repository's verification command (for example `pnpm install --frozen-lockfile && pnpm typecheck && pnpm test` or `cargo test --locked`).
-2. Copy [`examples/workflows/wicket.yml`](examples/workflows/wicket.yml) to `.github/workflows/wicket.yml` and replace `<PINNED_40_CHAR_WICKET_COMMIT_SHA>` with the full 40-character commit SHA of the Wicket release you are pinning (no GitHub Marketplace listing is required—GitHub Actions resolves `uses: jaidenamari/wicket@<SHA>` directly from the public repository).
+2. Copy [`examples/workflows/wicket.yml`](examples/workflows/wicket.yml) to `.github/workflows/wicket.yml` and replace `<PINNED_40_CHAR_WICKET_COMMIT_SHA>` (three places: the policy, judge and publish jobs) with the full 40-character commit SHA of the Wicket release you are pinning (no GitHub Marketplace listing is required—GitHub Actions resolves `uses: jaidenamari/wicket@<SHA>` directly from the public repository). To look up a release's SHA:
+   ```bash
+   gh api repos/jaidenamari/wicket/commits/v0.1.0 --jq .sha
+   ```
 
-> **Default-branch scope:** `wicket.yml` enforces pull requests targeting your repository's default branch (`main` / `master`). Pull requests targeting non-default release branches fail closed unless evaluated locally via `wicket check`.
+> **Default-branch scope:** `wicket.yml` enforces pull requests targeting your repository's default branch (`main` / `master`). Pull requests targeting non-default release branches fail closed unless evaluated locally via `wicket check` (see [Local CLI Usage](README.md#local-cli-usage)).
 
 ---
 
@@ -73,13 +76,26 @@ Wicket reads `.github/CODEOWNERS` (or `CODEOWNERS` / `docs/CODEOWNERS`) from `ba
 
 ### Option B: Standard Repository Secret
 
-If not using WIF, store `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY` with `WICKET_MODELS=openai:gpt-5`) in GitHub Actions Secrets and pass it to the `Run Wicket Judge` step in `.github/workflows/wicket.yml`.
+If not using WIF, store `ANTHROPIC_API_KEY` in GitHub Actions Secrets and add it to the `env:` of the `Run Wicket Judge` step in `.github/workflows/wicket.yml` (the example passes only the WIF variables):
+
+```yaml
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+### Choosing models
+
+- `WICKET_MODELS` (a Repository **Variable**, default `anthropic`) is a comma-separated list of `adapter` or `adapter:model` entries; adapters are `anthropic`, `openai`, `deepseek`, `claude-cli` and `offline`. Each listed model is called once per authorized run, and the highest tier wins.
+- `WICKET_ANTHROPIC_MODEL` (a Repository Variable, default `claude-opus-5-5`) picks the Claude model when the entry is plain `anthropic`.
+- For OpenAI, set `WICKET_MODELS` to `openai:gpt-5`, store `OPENAI_API_KEY` in Secrets, and add `OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}` to the same step's `env:`.
 
 ---
 
 ## Step 5 — Enable Branch Protection on Your Default Branch
 
-In GitHub `Settings -> Branches` (or Repository Rulesets) for `main`:
+**Merge the installation PR before this step.** `workflow_run` and `workflow_dispatch` only run workflow files that are already on the default branch, so the PR that adds `.wicket/` and the two workflows gets no `wicket/clearance` of its own. Requiring the check first would leave that PR unmergeable.
+
+Then, in GitHub `Settings -> Branches` (or Repository Rulesets) for `main`:
 
 1. Enable **Require status checks to pass before merging**.
 2. Require **`wicket/clearance`**, bound explicitly to **GitHub Actions** (`app_id: 15368`) so external commit-status writers cannot spoof `wicket/clearance`.

@@ -160,6 +160,7 @@ pub fn format_markdown_receipt(receipt: &ClearanceReceipt) -> String {
     let rule_tags: Vec<String> = receipt
         .cited_convention_ids
         .iter()
+        .chain(receipt.reasons.iter().filter(|r| r.starts_with("GUARD_")))
         .chain(receipt.matched_rule_ids.iter())
         .filter(|id| !id.starts_with("AUTHOR_FLOOR_"))
         .take(8)
@@ -177,6 +178,7 @@ pub fn format_markdown_receipt(receipt: &ClearanceReceipt) -> String {
                 || r.starts_with("RATCHET_FAIL_CLOSED:")
                 || r.starts_with("UNRESOLVED_CODEOWNERS_TEAM:")
                 || r.starts_with("UNSUPPORTED_CODEOWNERS_EMAIL:")
+                || r.starts_with("UNSUPPORTED_CODEOWNERS_SYNTAX:")
                 || *r == "NO_CONFIGURED_REVIEWERS"
         })
         .take(3)
