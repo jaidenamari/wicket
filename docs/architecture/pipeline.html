@@ -110,7 +110,7 @@ body { margin: 0; color: var(--text); font: 13px/1 Cozette, ui-monospace, monosp
 .a { --ink: var(--a); } .b { --ink: var(--b); } .c { --ink: var(--c); }
 a.open { color: var(--ink, var(--a)); text-decoration: none; border-bottom: 1px solid currentColor; }
 </style>
-<!-- SOURCES, read 6 Dec 2026, 13:00 to 13:20 PST, from wicket-rs c056f8b:
+<!-- SOURCES, read 6 Dec 2026, 14:45 PST, from wicket v0.1.0 (8cec7d2):
      examples/workflows/wicket-checks.yml (pull_request, contents: read, job named for merge, base and head sha);
      examples/workflows/wicket.yml (workflow_run and workflow_dispatch; jobs policy, judge, publish, attest and their if:
      conditions; judge needs a dispatch from the default branch, a same-repo PR, base tier below high; id-token: write);
@@ -275,7 +275,7 @@ a.open { color: var(--ink, var(--a)); text-decoration: none; border-bottom: 1px 
         <li>05&nbsp; a paid run for one PR at one head sha</li>
         <li>06&nbsp; diff, context slice, conventions</li>
         <li>07&nbsp; model tier, cited rule IDs, in base64</li>
-        <li>08&nbsp; base tier, matched rule IDs</li>
+        <li>08&nbsp; base tier, guard &amp; floor rules</li>
         <li>09&nbsp; the job named merge:base:head</li>
         <li>10&nbsp; success or failure on the head commit</li>
         <li>11&nbsp; latest review per reviewer</li>
@@ -298,7 +298,7 @@ a.open { color: var(--ink, var(--a)); text-decoration: none; border-bottom: 1px 
         <li>11&nbsp; a PR to any other branch fails closed</li>
       </ul>
     </section>
-    <footer><span>drawn from wicket-rs c056f8b</span><span>6 Dec 2026 13:24 PST</span></footer>
+    <footer><span>drawn from wicket v0.1.0</span><span>6 Dec 2026 14:45 PST</span></footer>
   </aside>
 </div>
 </html>
