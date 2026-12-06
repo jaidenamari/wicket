@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" width="128" height="128" alt="Wicket logo: a small open door in a castle gate">
+
 # Wicket
 
 *Up-only pull-request risk gate and standalone Rust GitHub Action.*
